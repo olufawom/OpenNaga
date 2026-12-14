@@ -33,10 +33,30 @@ final class BatteryMonitor: NSObject, CBCentralManagerDelegate, CBPeripheralDele
     func start() {
         queue.async { [weak self] in
             guard let self = self else { return }
-            if self.central.state == .poweredOn {
-                self.startScan()
-            }
+            guard self.central.state == .poweredOn else { return }
+            // A paired mouse is already connected and does not advertise, so the
+            // system's list finds it where a scan cannot. Scanning stays a fallback.
+            if !self.attachToConnectedPeripheral() { self.startScan() }
         }
+    }
+
+    /// Adopts an already-connected peripheral exposing the Battery Service.
+    /// Returns false when the system reports none.
+    private func attachToConnectedPeripheral() -> Bool {
+        let batteryService = CBUUID(string: "180F")
+        let connected = central.retrieveConnectedPeripherals(withServices: [batteryService])
+        guard !connected.isEmpty else { return false }
+        let preferred = connected.first {
+            let name = ($0.name ?? "").lowercased()
+            return preferredNameSubstrings.contains { name.contains($0) }
+        } ?? connected[0]
+        NSLog("[BLE] Using connected peripheral with Battery Service: %@", preferred.name ?? "<unnamed>")
+        target = preferred
+        preferred.delegate = self
+        // Connecting even when already connected routes callbacks to this central.
+        central.connect(preferred, options: nil)
+        scheduleDiscoveryRetry(for: preferred)
+        return true
     }
 
     func stop() {
@@ -46,8 +66,12 @@ final class BatteryMonitor: NSObject, CBCentralManagerDelegate, CBPeripheralDele
                 self.central.cancelPeripheralConnection(t)
             }
             self.central.stopScan()
+            self.cancelRetry()
             self.target = nil
             self.batteryCharacteristic = nil
+            // Drop the reading so a stale Bluetooth level cannot be shown after
+            // the mouse moves back to the receiver.
+            self.batteryLevel = nil
         }
     }
 
@@ -57,21 +81,7 @@ final class BatteryMonitor: NSObject, CBCentralManagerDelegate, CBPeripheralDele
         NSLog("[BLE] Central state updated: \(central.state.rawValue)")
         switch central.state {
         case .poweredOn:
-            // First, try to grab already-connected peripherals exposing Battery Service
-            let batteryService = CBUUID(string: "180F")
-            let connected = central.retrieveConnectedPeripherals(withServices: [batteryService])
-            if !connected.isEmpty {
-                let preferred = connected.first { ($0.name ?? "").lowercased().contains("razer") || ($0.name ?? "").lowercased().contains("naga") } ?? connected.first!
-                NSLog("[BLE] Found connected peripheral with Battery Service: \(preferred.name ?? "<unnamed>"), using it")
-                target = preferred
-                target?.delegate = self
-                // Always request a (re)connect to ensure callbacks flow through this central
-                NSLog("[BLE] Ensuring connection to retrieved peripheral (state=\(preferred.state.rawValue))…")
-                central.connect(preferred, options: nil)
-                scheduleDiscoveryRetry(for: preferred)
-            } else {
-                startScan()
-            }
+            if !attachToConnectedPeripheral() { startScan() }
         default:
             // Clear state if BT turned off, etc.
             target = nil

@@ -11,6 +11,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation {
     private var isTerminating = false
     private var remappingActivity: NSObjectProtocol?
     private var hardwareRefreshTimer: Timer?
+    private var batteryMonitorRunning = false
     private var observedDeviceName: String?
     private var observedTransport: String?
     private var workspaceObservers: [NSObjectProtocol] = []
@@ -39,6 +40,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation {
                 MainActor.assumeIsolated {
                     self?.isSleeping = true
                     self?.hardwareRefreshTimer?.invalidate()
+                    self?.stopBatteryMonitor()
                     EventTapManager.shared.stop()
                     HIDListener.shared.stop()
                 }
@@ -130,6 +132,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation {
         if let remappingActivity { ProcessInfo.processInfo.endActivity(remappingActivity) }
         remappingActivity = nil
         AppProfileSwitcher.shared.stop()
+        stopBatteryMonitor()
         EventTapManager.shared.stop()
         HIDListener.shared.stop()
         observers.forEach(NotificationCenter.default.removeObserver)
@@ -142,6 +145,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation {
         isTerminating = true
         permissionTimer?.invalidate()
         hardwareRefreshTimer?.invalidate()
+        stopBatteryMonitor()
         EventTapManager.shared.stop()
         DispatchQueue.main.async {
             RazerDeviceController.shared.restoreOriginalMode {
@@ -163,7 +167,29 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation {
         guard observedDeviceName != listener.connectedDeviceName || observedTransport != listener.transport else { return }
         observedDeviceName = listener.connectedDeviceName
         observedTransport = listener.transport
+        updateBatteryMonitor()
         scheduleHardwareRefresh()
+    }
+
+    /// The mouse reports its level over the Razer USB protocol through the
+    /// receiver, which Bluetooth does not provide, so the GATT Battery Service is
+    /// read only while the mouse is on Bluetooth. `BatteryMonitor` is left
+    /// untouched otherwise: creating it starts a Bluetooth session, and a
+    /// receiver-only setup should never be asked for that permission.
+    private func updateBatteryMonitor() {
+        let listener = HIDListener.shared
+        let wanted = !isTerminating && !isSleeping
+            && BatteryStatus.shouldMonitorBluetooth(connected: listener.connectedDeviceName != nil,
+                                                    transport: listener.transport)
+        guard wanted != batteryMonitorRunning else { return }
+        batteryMonitorRunning = wanted
+        if wanted { BatteryMonitor.shared.start() } else { BatteryMonitor.shared.stop() }
+    }
+
+    private func stopBatteryMonitor() {
+        guard batteryMonitorRunning else { return }
+        batteryMonitorRunning = false
+        BatteryMonitor.shared.stop()
     }
 
     private func scheduleHardwareRefresh() {

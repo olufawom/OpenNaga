@@ -26,10 +26,18 @@ struct MacSystemShortcut {
     }
 
     func resolve(in preferences: [String: Any]) -> SystemKeyStroke? {
-        guard let id, let entry = preferences[String(id)] else { return fallback }
-        // Disabled or unassigned shortcuts must not fall back to an unrelated key combination.
-        guard let entry = entry as? [String: Any], entry["enabled"] as? Bool == true,
-              let value = entry["value"] as? [String: Any], value["type"] as? String == "standard",
+        guard let id, let stored = preferences[String(id)] else { return fallback }
+        // A malformed entry never falls back to an unrelated key combination.
+        guard let entry = stored as? [String: Any] else { return nil }
+        // An explicitly disabled shortcut sends nothing.
+        guard entry["enabled"] as? Bool == true else { return nil }
+        // macOS stores only `enabled` while a shortcut keeps its stock keys, so a
+        // missing value means the built-in combination is the live one. Mission
+        // Control and the space switches are usually recorded that way.
+        guard let stored = entry["value"] else { return fallback }
+        // A value that is present but unusable was customized to something this
+        // cannot send, so the stock keys would be the wrong combination.
+        guard let value = stored as? [String: Any], value["type"] as? String == "standard",
               let parameters = value["parameters"] as? [Int], parameters.count == 3,
               (0..<128).contains(parameters[1]), parameters[2] >= 0 else { return nil }
         let flags = CGEventFlags(rawValue: UInt64(parameters[2]))

@@ -20,6 +20,7 @@ final class WorkspaceModel: ObservableObject {
     @Published var connected = false
     @Published var permissionsGranted = false
     @Published var transport: String?
+    @Published var battery = BatteryStatus.unavailable
     @Published var deviceName = "No mouse detected"
     @Published var error: String?
     @Published var revision = 0
@@ -42,7 +43,8 @@ final class WorkspaceModel: ObservableObject {
             NSApplication.didBecomeActiveNotification,
             EventTapManager.didUpdateNotification,
             PermissionManager.didUpdateNotification,
-            AppProfileSwitcher.didUpdateNotification, ButtonMapper.didUpdateNotification
+            AppProfileSwitcher.didUpdateNotification, ButtonMapper.didUpdateNotification,
+            BatteryMonitor.didUpdateNotification
         ]
         for name in names {
             NotificationCenter.default.publisher(for: name)
@@ -74,6 +76,13 @@ final class WorkspaceModel: ObservableObject {
         canRedo = config.canRedo
         activeMacros = ButtonMapper.shared.activeMacroButtons.count
         deviceName = HIDListener.shared.connectedDeviceName ?? "No mouse detected"
+        // Reading BatteryMonitor creates its Bluetooth session, so it is consulted
+        // only on Bluetooth. A receiver-only setup never starts the radio.
+        let activeTransport = HIDListener.shared.transport
+        let bluetoothLevel = BatteryStatus.isBluetooth(activeTransport) ? BatteryMonitor.shared.batteryLevel : nil
+        battery = BatteryStatus.describe(usb: RazerDeviceController.shared.batteryLevel,
+                                         bluetooth: bluetoothLevel,
+                                         transport: activeTransport)
         onboardActive = OnboardProfileStore.isActive
         onboardOnly = config.currentProfileIsOnboardOnly
         onboardName = OnboardProfileStore.savedName

@@ -1,4 +1,5 @@
 import Cocoa
+import Carbon.HIToolbox
 
 enum SystemActionTests {
     struct Failure: Error, CustomStringConvertible {
@@ -60,7 +61,6 @@ enum SystemActionTests {
             (.screenshotSelection, 21, [.maskCommand, .maskShift]),
             (.screenshotSelectionClipboard, 21, [.maskCommand, .maskShift, .maskControl]),
             (.screenshotOptions, 23, [.maskCommand, .maskShift]),
-            (.missionControl, 126, .maskControl),
             (.applicationWindows, 125, .maskControl),
             (.showDesktop, 103, []),
             (.previousSpace, 123, .maskControl),
@@ -78,7 +78,10 @@ enum SystemActionTests {
             try check(events.count == expectedCount, "System shortcut ignores duplicate press: \(action)")
             let keyEvents = events.filter { $0.type == .keyDown || $0.type == .keyUp }
             try check(keyEvents.map(\.type) == [.keyDown, .keyUp], "System shortcut balances key edges: \(action)")
-            let nativeFlags = CGEvent(keyboardEventSource: nil, virtualKey: code, keyDown: true)!.flags.intersection(.maskNumericPad)
+            // Arrow and keypad keys must keep their native keypad and Fn bits, or the
+            // WindowServer hotkeys for spaces and Mission Control reject the stroke.
+            let nativeFlags = CGEvent(keyboardEventSource: nil, virtualKey: code, keyDown: true)!.flags
+                .intersection([.maskNumericPad, .maskSecondaryFn])
             try check(keyEvents.allSatisfy { $0.getIntegerValueField(.keyboardEventKeycode) == code && $0.flags == flags.union(nativeFlags) }, "System shortcut key and modifiers: \(action)")
             try check(events.filter { $0.type == .flagsChanged }.count == modifierCount * 2, "System shortcut balances modifier edges: \(action)")
             try check(events.allSatisfy { $0.getIntegerValueField(.eventSourceUserData) == ButtonMapper.syntheticMarker }, "System shortcut events are tagged: \(action)")
@@ -100,7 +103,21 @@ enum SystemActionTests {
         try check(screenshot.resolve(in: ["28": override(-1)]) == nil, "Negative key is rejected")
         try check(screenshot.resolve(in: ["28": override(128)]) == nil, "Invalid virtual key is rejected")
         try check(screenshot.resolve(in: ["28": override(96, -1)]) == nil, "Negative modifiers are rejected")
-        try check(screenshot.resolve(in: ["28": ["enabled": true]]) == nil, "Incomplete shortcut is rejected")
+        // macOS writes `enabled` alone while a shortcut keeps its stock keys, which
+        // is how Mission Control and the space switches usually appear. Treating
+        // that as unassigned made those actions send nothing and ask the user to
+        // enable a shortcut that was already enabled.
+        try check(screenshot.resolve(in: ["28": ["enabled": true]]) == screenshot.resolve(in: [:]),
+                  "A shortcut stored without a value keeps its built-in keys")
+        let spaceLeft = SystemAction.previousSpace.shortcut
+        try check(spaceLeft?.resolve(in: ["79": ["enabled": true]]) == SystemKeyStroke(keyCode: CGKeyCode(kVK_LeftArrow), flags: .maskControl),
+                  "Move left a space works when macOS stores only enabled")
+        try check(SystemAction.nextSpace.shortcut?.resolve(in: ["81": ["enabled": true]]) == SystemKeyStroke(keyCode: CGKeyCode(kVK_RightArrow), flags: .maskControl),
+                  "Move right a space works when macOS stores only enabled")
+        try check(spaceLeft?.resolve(in: ["79": ["enabled": false]]) == nil,
+                  "A disabled space switch still sends nothing")
+        try check(SystemAction.doNotDisturb.shortcut?.resolve(in: ["175": ["enabled": true]]) == nil,
+                  "Do Not Disturb has no built-in keys to fall back to")
         try check(screenshot.resolve(in: ["28": ["enabled": true, "value": ["type": "mouse", "parameters": [0, 0, 0]]]]) == nil, "Mouse shortcut is not sent as a key")
         try check(screenshot.resolve(in: ["28": ["enabled": true, "value": ["type": "standard", "parameters": [0, 96]]]]) == nil, "Truncated shortcut is rejected")
         try check(screenshot.resolve(in: ["28": "invalid"]) == nil, "Malformed override never falls back")
@@ -119,9 +136,15 @@ enum SystemActionTests {
         try check(events.isEmpty, "Disabled Do Not Disturb emits no key")
         mapper.systemShortcutPreferences = { ["28": override()] }
         mapper.performSystem(.screenshot)
-        try check(events.count == 6 && events[2].flags == [.maskControl, .maskAlternate], "Runner reads current shortcut preferences")
+        // F5 carries the Fn bit natively, like the arrows and F11, and the stroke
+        // must keep it for the WindowServer hotkeys to match.
+        let f5Intrinsic = CGEvent(keyboardEventSource: nil, virtualKey: 96, keyDown: true)!.flags
+            .intersection([.maskNumericPad, .maskSecondaryFn])
+        try check(f5Intrinsic.contains(.maskSecondaryFn), "F5 reports its native Fn bit")
+        try check(events.count == 6 && events[2].flags == CGEventFlags([.maskControl, .maskAlternate]).union(f5Intrinsic),
+                  "Runner reads current shortcut preferences")
 
-        for action in [SystemAction.spotlight, .finder, .systemSettings, .hideApplication] {
+        for action in [SystemAction.missionControl, .spotlight, .finder, .systemSettings, .hideApplication] {
             events.removeAll()
             workspaceActions.removeAll()
             mapper.updateMapping([1: .system(action: action, description: nil)])
@@ -130,6 +153,9 @@ enum SystemActionTests {
             mapper.handleRelease(buttonIndex: 1)
             try check(workspaceActions == [action] && events.isEmpty, "Workspace action runs once without synthesized shortcuts: \(action)")
         }
+        try check(SystemAction.missionControl.applicationBundleIdentifier == "com.apple.exposelauncher", "Mission Control opens the system app")
+        try check(SystemAction.missionControl.shortcut == nil, "Mission Control no longer sends a synthetic shortcut WindowServer ignores")
+        try check(!SystemAction.missionControl.needsAccessibility, "Opening Mission Control needs no Accessibility grant")
         try check(SystemAction.spotlight.applicationBundleIdentifier == "com.apple.Spotlight", "Spotlight opens directly, even when its shortcut is disabled")
         try check(SystemAction.finder.applicationBundleIdentifier == "com.apple.finder", "Finder target")
         try check(SystemAction.systemSettings.applicationBundleIdentifier == "com.apple.systempreferences", "System Settings target")

@@ -30,7 +30,9 @@ struct TestRunner {
             print("Profile protection: \(protection) checks passed")
             let macroRunner = try MacroRunnerTests.run()
             print("Macro execution: \(macroRunner) checks passed")
-            print("PASS: \(core + system + modifiers + native + scroll + hardware + onboard + storage + imported + hypershift + appProfiles + protection + macroRunner) checks")
+            let battery = try BatteryStatusTests.run()
+            print("Battery status: \(battery) checks passed")
+            print("PASS: \(core + system + modifiers + native + scroll + hardware + onboard + storage + imported + hypershift + appProfiles + protection + macroRunner + battery) checks")
         } catch {
             fputs("FAIL: \(error)\n", stderr)
             exit(1)

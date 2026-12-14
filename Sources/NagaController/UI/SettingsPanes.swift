@@ -181,7 +181,7 @@ struct StatusPane: View {
                     VStack(alignment: .leading, spacing: 16) {
                         statusRow("Device", model.deviceName)
                         statusRow("Transport", HIDListener.shared.transport ?? "Unavailable")
-                        statusRow("Battery", RazerDeviceController.shared.batteryLevel.map { "\($0)%" } ?? "Unavailable")
+                        statusRow("Battery", model.battery)
                         Divider()
                         statusRow("Input interception", EventTapManager.shared.isRunning ? "Running" : "Unavailable")
                         statusRow("Remapping", model.remappingActive ? "On" : "Off")

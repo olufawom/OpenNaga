@@ -225,7 +225,11 @@ final class ButtonMapper {
 
     private func postKey(_ code: CGKeyCode, flags: CGEventFlags, down: Bool, autorepeat: Bool = false) {
         let event = CGEvent(keyboardEventSource: keyboardSource, virtualKey: code, keyDown: down)
-        let intrinsicFlags = event?.flags.intersection(.maskNumericPad) ?? []
+        // Arrows and the other keypad keys carry both of these natively. Dropping
+        // the Fn bit left Control-Arrow unrecognized by the WindowServer hotkeys
+        // for Mission Control and the space switches, while plain keys such as
+        // Command-C were unaffected because they carry no intrinsic flags.
+        let intrinsicFlags = event?.flags.intersection([.maskNumericPad, .maskSecondaryFn]) ?? []
         event?.flags = flags.union(syntheticModifiers).union(physicalModifierFlags()).union(intrinsicFlags)
         if autorepeat { event?.setIntegerValueField(.keyboardEventAutorepeat, value: 1) }
         post(event)

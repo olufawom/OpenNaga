@@ -159,7 +159,6 @@ enum SystemAction: String, Codable, CaseIterable {
         case .screenshotSelection: return .init(id: 30, keyCode: kVK_ANSI_4, flags: [.maskCommand, .maskShift])
         case .screenshotSelectionClipboard: return .init(id: 31, keyCode: kVK_ANSI_4, flags: [.maskCommand, .maskShift, .maskControl])
         case .screenshotOptions: return .init(id: 184, keyCode: kVK_ANSI_5, flags: [.maskCommand, .maskShift])
-        case .missionControl: return .init(id: 32, keyCode: kVK_UpArrow, flags: .maskControl)
         case .applicationWindows: return .init(id: 33, keyCode: kVK_DownArrow, flags: .maskControl)
         case .showDesktop: return .init(id: 36, keyCode: kVK_F11)
         case .previousSpace: return .init(id: 79, keyCode: kVK_LeftArrow, flags: .maskControl)
@@ -173,6 +172,10 @@ enum SystemAction: String, Codable, CaseIterable {
 
     var applicationBundleIdentifier: String? {
         switch self {
+        // WindowServer ignores synthetic keystrokes for Mission Control, so the
+        // Control-Up shortcut never reached it. Opening the system app works and
+        // needs no Accessibility grant.
+        case .missionControl: return "com.apple.exposelauncher"
         case .spotlight: return "com.apple.Spotlight"
         case .finder: return "com.apple.finder"
         case .systemSettings: return "com.apple.systempreferences"
