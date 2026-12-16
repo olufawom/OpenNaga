@@ -2,11 +2,17 @@ import Cocoa
 import SwiftUI
 
 final class MainViewController: NSViewController {
+    static let contentSize = NSSize(width: 320, height: 336)
+
     override func loadView() {
         let host = NSHostingController(rootView: NagaPopover())
+        // The popover owns the size. Letting the hosting controller resize the
+        // window after the popover is positioned pushes it above the menu bar.
+        host.sizingOptions = []
         addChild(host)
+        host.view.frame = NSRect(origin: .zero, size: Self.contentSize)
         view = host.view
-        preferredContentSize = NSSize(width: 320, height: 336)
+        preferredContentSize = Self.contentSize
     }
 
     func refreshPermissionStatuses() { WorkspaceModel.shared.refresh() }
@@ -54,7 +60,7 @@ private struct NagaPopover: View {
                 Spacer()
                 Button("Quit") { NSApp.terminate(nil) }
             }.font(.callout)
-        }.padding(20).frame(width: 320, height: 336).tint(UIStyle.accent)
+        }.padding(20).frame(width: MainViewController.contentSize.width, height: MainViewController.contentSize.height).tint(UIStyle.accent)
             .onAppear { model.refresh() }
     }
 }

@@ -1,9 +1,11 @@
 import Cocoa
 
 @MainActor
-final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation {
+final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation, NSPopoverDelegate {
     private var statusItem: NSStatusItem!
     private let popover = NSPopover()
+    /// Where the status item was when the popover opened.
+    private var popoverAnchor: NSRect?
     private var observers: [NSObjectProtocol] = []
     private var permissionTimer: Timer?
     private var hadInputPermission = false
@@ -85,7 +87,26 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation {
         statusItem.button?.target = self
         statusItem.button?.action = #selector(togglePopover)
         popover.behavior = .transient
+        popover.animates = false
+        popover.delegate = self
         popover.contentViewController = MainViewController()
+        // A fixed size the popover knows before it is placed. Without it AppKit
+        // positions the popover for a guessed height and the SwiftUI content
+        // then grows the window upward, past the top of the screen.
+        popover.contentSize = MainViewController.contentSize
+        // On a notched or crowded menu bar macOS hides status items that do not
+        // fit by moving their windows (behind the notch, to the far right or
+        // above the screen). An open popover follows its anchor there, so close
+        // it when the icon's window moves instead of letting it jump.
+        observers.append(NotificationCenter.default.addObserver(forName: NSWindow.didMoveNotification, object: nil, queue: .main) { [weak self] note in
+            let window = note.object as? NSWindow
+            Task { @MainActor in
+                guard let self, self.popover.isShown, let window,
+                      window === self.statusItem.button?.window,
+                      self.statusItemAnchor() != self.popoverAnchor else { return }
+                self.popover.performClose(nil)
+            }
+        })
         for name in [RazerDeviceController.didUpdateNotification, EventTapManager.didUpdateNotification] {
             observers.append(NotificationCenter.default.addObserver(forName: name, object: nil, queue: .main) { [weak self] _ in
                 Task { @MainActor in
@@ -244,7 +265,15 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation {
 
     private func updateStatusItem() {
         let hardware = RazerDeviceController.shared
-        statusItem?.button?.title = hardware.batteryLevel.map { " \($0)%" } ?? ""
+        // Changing the title resizes the variable-length status item. Doing that
+        // while the popover is open (or every poll tick) moves its anchor, and
+        // AppKit can then place the popover above the menu bar. Only touch the
+        // title when it really changes, and never while the popover is shown;
+        // popoverDidClose applies the pending value.
+        let title = hardware.batteryLevel.map { " \($0)%" } ?? ""
+        if !popover.isShown, statusItem?.button?.title != title {
+            statusItem?.button?.title = title
+        }
         let active = EventTapManager.shared.isRunning && EventTapManager.shared.isRemappingEnabled
         // Keep remapping responsive under App Nap while allowing normal system sleep.
         if active && remappingActivity == nil {
@@ -253,7 +282,19 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation {
             ProcessInfo.processInfo.endActivity(activity)
             remappingActivity = nil
         }
-        statusItem?.button?.toolTip = OnboardProfileStore.isActive ? "OpenNaga · Profile saved in the mouse" : active ? "OpenNaga · Remapping active" : "OpenNaga · Remapping paused"
+        let toolTip = OnboardProfileStore.isActive ? "OpenNaga · Profile saved in the mouse" : active ? "OpenNaga · Remapping active" : "OpenNaga · Remapping paused"
+        if statusItem?.button?.toolTip != toolTip { statusItem?.button?.toolTip = toolTip }
+    }
+
+    /// The status item's on-screen rectangle, as AppKit currently places it.
+    private func statusItemAnchor() -> NSRect? {
+        guard let button = statusItem?.button, let window = button.window else { return nil }
+        return window.convertToScreen(button.convert(button.bounds, to: nil))
+    }
+
+    func popoverDidClose(_ notification: Notification) {
+        popoverAnchor = nil
+        updateStatusItem()
     }
 
     @objc private func togglePopover(_ sender: Any?) {
@@ -261,8 +302,24 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation {
         if popover.isShown {
             popover.performClose(sender)
         } else {
+            // Open only while the icon is really shown in the menu bar. While
+            // macOS has it parked (hidden for lack of room, or mid-relayout) its
+            // window sits elsewhere and the popover would appear there.
+            guard let anchor = statusItemAnchor(), let window = button.window, window.isVisible,
+                  window.occlusionState.contains(.visible),
+                  let screen = window.screen, screen.frame.contains(NSPoint(x: anchor.midX, y: anchor.midY)) else { return }
+            if let event = NSApp.currentEvent, event.type == .leftMouseUp || event.type == .leftMouseDown,
+               !anchor.insetBy(dx: -8, dy: -8).contains(NSEvent.mouseLocation) {
+                return
+            }
+            popoverAnchor = anchor
             (popover.contentViewController as? MainViewController)?.refreshPermissionStatuses()
+            // Reassert the fixed size so AppKit places the popover for its real
+            // height, not one left over from an earlier layout.
+            popover.contentSize = MainViewController.contentSize
+            NSApp.activate(ignoringOtherApps: true)
             popover.show(relativeTo: button.bounds, of: button, preferredEdge: .minY)
+            popover.contentViewController?.view.window?.makeKey()
         }
     }
 
