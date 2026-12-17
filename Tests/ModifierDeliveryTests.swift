@@ -466,6 +466,32 @@ enum ModifierDeliveryTests {
                       "Releasing mouse Shift then clears the reasserted Shift")
             modMapper.modifierKeyState = { _ in false }
             modMapper.resetPhysicalModifierObservation()
+
+            // A latched keyState (such as kVK_Function stuck true while
+            // flagsState is empty) must not inject a phantom modifier into
+            // remapped shortcuts like Command+W.
+            try check(!ButtonMapper.liveModifierKeyState(CGKeyCode(kVK_Function), keyState: { _ in true }, flagsState: { [] }),
+                      "Stale latched Fn keyState is ignored when flagsState lacks maskSecondaryFn")
+            try check(ButtonMapper.liveModifierKeyState(CGKeyCode(kVK_Function), keyState: { _ in true }, flagsState: { .maskSecondaryFn }),
+                      "Active Fn keyState is honored when flagsState contains maskSecondaryFn")
+            try check(!ButtonMapper.liveModifierKeyState(CGKeyCode(kVK_Command), keyState: { _ in true }, flagsState: { [] }),
+                      "Stale Command keyState is ignored when flagsState lacks maskCommand")
+            try check(ButtonMapper.liveModifierKeyState(CGKeyCode(kVK_Command), keyState: { $0 == CGKeyCode(kVK_Command) }, flagsState: { .maskCommand }),
+                      "Active Command keyState is honored when flagsState contains maskCommand")
+
+            var staleFnEvents: [CGEvent] = []
+            let staleFnMapper = ButtonMapper(eventSink: { staleFnEvents.append($0) })
+            staleFnMapper.modifierKeyState = { code in
+                ButtonMapper.liveModifierKeyState(code, keyState: { $0 == CGKeyCode(kVK_Function) }, flagsState: { [] })
+            }
+            staleFnMapper.updateMapping([3: .keySequence(keys: [KeyStroke(key: "w", modifiers: ["cmd"], keyCode: 13)], description: nil)])
+            staleFnMapper.handle(buttonIndex: 3)
+            try check(staleFnEvents.map(\.type) == [.flagsChanged, .keyDown, .keyUp, .flagsChanged],
+                      "Command+W emits balanced modifier and key events despite stale Fn keyState")
+            try check(staleFnEvents.allSatisfy { !$0.flags.contains(.maskSecondaryFn) },
+                      "Stale Fn keyState never injects maskSecondaryFn into Command+W")
+            try check(staleFnEvents[1].flags.contains(.maskCommand) && staleFnEvents[2].flags.contains(.maskCommand),
+                      "Command+W keeps maskCommand on keyDown and keyUp")
         }
         return count
     }

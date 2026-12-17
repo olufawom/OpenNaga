@@ -35,7 +35,20 @@ final class ButtonMapper {
     // Modifiers the user holds on the input currently being performed.
     private var inputModifiers: CGEventFlags = []
     private var pendingSyntheticReleases: [CGKeyCode: CGEventTimestamp] = [:]
-    var modifierKeyState: (CGKeyCode) -> Bool = { CGEventSource.keyState(.hidSystemState, key: $0) }
+    var modifierKeyState: (CGKeyCode) -> Bool = { ButtonMapper.liveModifierKeyState($0) }
+
+    /// Cross-checks `CGEventSource.keyState` against `flagsState`. On macOS,
+    /// `keyState(.hidSystemState, key: kVK_Function)` can stay latched `true`
+    /// (for example when another app intercepts the Globe/Fn key) even while
+    /// `flagsState` has no modifier bits set, which would otherwise inject
+    /// `maskSecondaryFn` into every remapped keystroke.
+    static func liveModifierKeyState(_ code: CGKeyCode,
+                                     keyState: (CGKeyCode) -> Bool = { CGEventSource.keyState(.hidSystemState, key: $0) },
+                                     flagsState: () -> CGEventFlags = { CGEventSource.flagsState(.hidSystemState) }) -> Bool {
+        guard keyState(code) else { return false }
+        guard let entry = modifierEntry(for: code) else { return true }
+        return flagsState().contains(entry.modifier.flag)
+    }
 
     private struct ModifierKey {
         let flag: CGEventFlags
