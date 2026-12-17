@@ -13,6 +13,7 @@ final class EventTapManager {
     private var activeDownButtons: Set<Int> = []
     private var repeatOwnership = InputRepeatOwnership()
     private let scrollScaler = ScrollEventScaler()
+    private var tiltGate = TiltActionGate()
     private var nativeKeys = NativeKeyRouting()
     private var traceEnabled = false
     /// The tap can re-send native mouse keys with held keyboard modifiers.
@@ -127,6 +128,7 @@ final class EventTapManager {
         activeDownButtons.removeAll()
         repeatOwnership.reset()
         scrollScaler.reset()
+        tiltGate.reset()
         for code in nativeKeys.reset() { ButtonMapper.shared.postNativeKey(code, flags: [], down: false) }
         ButtonMapper.shared.releaseAll()
         HIDListener.shared.resetCorrelation()
@@ -255,18 +257,22 @@ final class EventTapManager {
 
     private func handleScroll(_ event: CGEvent) -> Unmanaged<CGEvent>? {
         guard ScrollEventScaler.isDiscreteHardwareEvent(event) else { return Unmanaged.passUnretained(event) }
+        let timestamp = Double(event.timestamp) / 1_000_000_000
         let match = HIDListener.shared.consumeScroll(
             vertical: ScrollEventScaler.hasMotion(event, axis: .vertical),
             horizontal: ScrollEventScaler.hasMotion(event, axis: .horizontal),
             shifted: event.flags.contains(.maskShift),
-            timestamp: Double(event.timestamp) / 1_000_000_000
+            timestamp: timestamp
         )
         guard !match.isEmpty else { return Unmanaged.passUnretained(event) }
         var suppressHorizontal = false
         if let button = match.horizontalButton, ButtonMapper.shared.hasMapping(buttonIndex: button) {
             suppressHorizontal = true
             if !HIDListener.shared.usesRawTiltDecoding && !HIDListener.shared.isRawControlHeld(button) {
-                ButtonMapper.shared.handle(buttonIndex: button, inputFlags: event.flags)
+                if ButtonMapper.shared.isScrollAction(buttonIndex: button)
+                    || tiltGate.shouldTrigger(button: button, timestamp: timestamp) {
+                    ButtonMapper.shared.handle(buttonIndex: button, inputFlags: event.flags)
+                }
             }
         }
         scrollScaler.apply(to: event, sensitivity: ConfigManager.shared.scrollSensitivity,

@@ -140,6 +140,36 @@ struct ScrollInputMatcher {
     mutating func reset() { ticks.removeAll() }
 }
 
+/// Wheel tilt in standard/Bluetooth mode emits repeating Consumer AC Pan ticks
+/// while held, with no release event. For discrete mapped actions (such as zoom
+/// shortcuts), coalesce ticks from the same tilt gesture so one physical tilt
+/// triggers the action once.
+struct TiltActionGate {
+    var repeatGap: TimeInterval = 0.25
+    private var lastButton: Int?
+    private var lastTimestamp: TimeInterval?
+
+    mutating func shouldTrigger(button: Int, timestamp: TimeInterval) -> Bool {
+        defer {
+            lastButton = button
+            lastTimestamp = timestamp
+        }
+        guard let previousButton = lastButton,
+              let previousTimestamp = lastTimestamp,
+              previousButton == button,
+              timestamp >= previousTimestamp,
+              timestamp - previousTimestamp <= repeatGap else {
+            return true
+        }
+        return false
+    }
+
+    mutating func reset() {
+        lastButton = nil
+        lastTimestamp = nil
+    }
+}
+
 /// Apps read line, fixed-point, pixel, raw or accelerated deltas. Snapshot all
 /// fields before writing: setting the line delta also changes fixed and pixel
 /// fields inside Core Graphics. Each integer representation has its own remainder.

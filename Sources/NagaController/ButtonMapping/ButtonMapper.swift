@@ -34,8 +34,13 @@ final class ButtonMapper {
     private var physicalModifierStates: [CGKeyCode: Bool] = [:]
     // Modifiers the user holds on the input currently being performed.
     private var inputModifiers: CGEventFlags = []
-    private var pendingSyntheticReleases: [CGKeyCode: CGEventTimestamp] = [:]
+    private var pendingSyntheticReleases: [CGKeyCode: CGEvent] = [:]
+    private var unseenSyntheticPresses: [CGKeyCode: Int] = [:]
     var modifierKeyState: (CGKeyCode) -> Bool = { ButtonMapper.liveModifierKeyState($0) }
+    /// Live system modifier flags used to reconcile stale `physicalModifierStates`
+    /// entries whose `flagsChanged` release was swallowed by another app (such as
+    /// a dictation hotkey tap) or lost during Secure Input / screen lock.
+    var modifierFlagsState: (() -> CGEventFlags)?
 
     /// Cross-checks `CGEventSource.keyState` against `flagsState`. On macOS,
     /// `keyState(.hidSystemState, key: kVK_Function)` can stay latched `true`
@@ -70,6 +75,7 @@ final class ButtonMapper {
     init(eventSink: ((CGEvent) -> Void)? = nil, workspaceActionSink: ((SystemAction) -> Void)? = nil) {
         self.eventSink = eventSink
         self.workspaceActionSink = workspaceActionSink
+        self.modifierFlagsState = eventSink == nil ? { CGEventSource.flagsState(.hidSystemState) } : nil
     }
 
     /// True while at least one Hypershift control is held.
@@ -88,6 +94,14 @@ final class ButtonMapper {
         guard let action = self.action(forButton: buttonIndex) else { return false }
         if case .mouse(let mouse, _) = action, mouse == .dpiUp || mouse == .dpiDown { return false }
         return true
+    }
+
+    func isScrollAction(buttonIndex: Int) -> Bool {
+        guard case .mouse(let action, _) = action(forButton: buttonIndex) else { return false }
+        switch action {
+        case .scrollUp, .scrollDown, .scrollLeft, .scrollRight: return true
+        default: return false
+        }
     }
 
     func updateMapping(_ newMapping: [Int: ActionType], hypershift: [Int: ActionType] = [:]) {
@@ -314,11 +328,18 @@ final class ButtonMapper {
         return flags
     }
 
+    private static func intrinsicKeyFlags(for code: CGKeyCode, down: Bool) -> CGEventFlags {
+        // Query from a nil source so live HID modifier state cannot leak into
+        // a key's intrinsic numeric-pad / secondary-fn classification.
+        CGEvent(keyboardEventSource: nil, virtualKey: code, keyDown: down)?
+            .flags.intersection([.maskNumericPad, .maskSecondaryFn]) ?? []
+    }
+
     private func postKey(_ code: CGKeyCode, flags: CGEventFlags, down: Bool, autorepeat: Bool = false) {
         let event = CGEvent(keyboardEventSource: keyboardSource, virtualKey: code, keyDown: down)
         // Arrow, navigation, function and keypad keys carry native Quartz flags
         // that macOS shortcuts (such as Space switching) expect.
-        let intrinsicFlags = event?.flags.intersection([.maskNumericPad, .maskSecondaryFn]) ?? []
+        let intrinsicFlags = Self.intrinsicKeyFlags(for: code, down: down)
         event?.flags = flags.union(syntheticModifierFlags()).union(physicalModifierFlags()).union(intrinsicFlags)
         if autorepeat { event?.setIntegerValueField(.keyboardEventAutorepeat, value: 1) }
         post(event)
@@ -331,8 +352,9 @@ final class ButtonMapper {
         event?.flags = syntheticModifierFlags().union(physicalModifierFlags()).union(inputModifiers)
         if down {
             pendingSyntheticReleases[code] = nil
+            if event != nil { unseenSyntheticPresses[code, default: 0] += 1 }
         } else if let event {
-            pendingSyntheticReleases[code] = event.timestamp
+            pendingSyntheticReleases[code] = event
         }
         post(event)
     }
@@ -343,9 +365,19 @@ final class ButtonMapper {
         guard event.type == .flagsChanged,
               event.getIntegerValueField(.eventSourceUserData) == Self.syntheticMarker else { return }
         let code = CGKeyCode(event.getIntegerValueField(.keyboardEventKeycode))
-        guard Self.modifierEntry(for: code) != nil,
-              pendingSyntheticReleases[code] == event.timestamp else { return }
+        guard let entry = Self.modifierEntry(for: code) else { return }
+        let pending = pendingSyntheticReleases[code]
+        let isExactRelease = pending.map { $0 === event } ?? false
+        let hasDeviceBit = (event.flags.rawValue & entry.deviceMask) != 0
+        if !isExactRelease && hasDeviceBit, let unseen = unseenSyntheticPresses[code], unseen > 0 {
+            unseenSyntheticPresses[code] = unseen > 1 ? unseen - 1 : nil
+            return
+        }
+        guard pending != nil else { return }
         pendingSyntheticReleases[code] = nil
+        if isExactRelease {
+            unseenSyntheticPresses[code] = nil
+        }
         let trackedMask = Self.modifierKeys.reduce(CGEventFlags()) { flags, key in
             flags.union(key.flag).union(CGEventFlags(rawValue: key.deviceMask | key.otherDeviceMask))
         }
@@ -356,6 +388,7 @@ final class ButtonMapper {
     func resetPhysicalModifierObservation() {
         physicalModifierStates.removeAll()
         pendingSyntheticReleases.removeAll()
+        unseenSyntheticPresses.removeAll()
     }
 
     /// Observe physical edges without consuming them. HID state alone cannot
@@ -364,11 +397,13 @@ final class ButtonMapper {
         guard event.type == .flagsChanged,
               event.getIntegerValueField(.eventSourceUserData) != Self.syntheticMarker else { return }
         let code = CGKeyCode(event.getIntegerValueField(.keyboardEventKeycode))
+        var matched = false
         for modifier in Self.modifierKeys {
             let mask: UInt64
             if code == modifier.code { mask = modifier.deviceMask }
             else if code == modifier.otherCode { mask = modifier.otherDeviceMask }
             else { continue }
+            matched = true
             let deviceBits = event.flags.rawValue & (modifier.deviceMask | modifier.otherDeviceMask)
             if !event.flags.contains(modifier.flag) {
                 // A device's clear can coexist with a modifier on another
@@ -379,23 +414,27 @@ final class ButtonMapper {
             } else {
                 physicalModifierStates[code] = modifierKeyState(code)
             }
-            var requiredFlags = CGEventFlags()
-            var requiredCodes: [CGKeyCode] = []
-            for hold in activeHolds.values {
-                switch hold {
-                case .key(_, let needed):
-                    requiredFlags.formUnion(needed)
-                case .modifier(let heldCode, _, _, let extraFlags):
-                    requiredFlags.formUnion(extraFlags)
-                    if !requiredCodes.contains(heldCode) { requiredCodes.append(heldCode) }
-                case .mouse:
-                    break
-                }
-            }
-            pressModifiers(requiredFlags)
-            for heldCode in requiredCodes { pressModifierCode(heldCode) }
-            return
+            break
         }
+        if let liveFlags = modifierFlagsState?() {
+            reconcilePhysicalModifiers(against: liveFlags)
+        }
+        guard matched else { return }
+        var requiredFlags = CGEventFlags()
+        var requiredCodes: [CGKeyCode] = []
+        for hold in activeHolds.values {
+            switch hold {
+            case .key(_, let needed):
+                requiredFlags.formUnion(needed)
+            case .modifier(let heldCode, _, _, let extraFlags):
+                requiredFlags.formUnion(extraFlags)
+                if !requiredCodes.contains(heldCode) { requiredCodes.append(heldCode) }
+            case .mouse:
+                break
+            }
+        }
+        pressModifiers(requiredFlags)
+        for heldCode in requiredCodes { pressModifierCode(heldCode) }
     }
 
     /// Held keyboard modifiers missing from a key event the mouse sent
@@ -419,18 +458,38 @@ final class ButtonMapper {
 
     var observedModifierFlags: CGEventFlags { physicalModifierFlags() }
 
-    private func isPhysicalModifierDown(_ code: CGKeyCode) -> Bool {
-        physicalModifierStates[code] ?? (!syntheticModifierCodes.contains(code) && modifierKeyState(code))
+    private func reconcilePhysicalModifiers(against liveFlags: CGEventFlags) {
+        for modifier in Self.modifierKeys where !liveFlags.contains(modifier.flag) {
+            if physicalModifierStates[modifier.code] == true {
+                physicalModifierStates[modifier.code] = false
+            }
+            if let other = modifier.otherCode, physicalModifierStates[other] == true {
+                physicalModifierStates[other] = false
+            }
+        }
+    }
+
+    private func isPhysicalModifierDown(_ code: CGKeyCode, liveFlags: CGEventFlags? = nil) -> Bool {
+        if let observed = physicalModifierStates[code] {
+            if observed, let liveFlags, let entry = Self.modifierEntry(for: code),
+               !liveFlags.contains(entry.modifier.flag) {
+                physicalModifierStates[code] = false
+                return false
+            }
+            return observed
+        }
+        return !syntheticModifierCodes.contains(code) && modifierKeyState(code)
     }
 
     private func physicalModifierFlags() -> CGEventFlags {
+        let liveFlags = modifierFlagsState?()
         var flags = CGEventFlags()
         for modifier in Self.modifierKeys {
-            if isPhysicalModifierDown(modifier.code) {
+            if isPhysicalModifierDown(modifier.code, liveFlags: liveFlags) {
                 flags.formUnion(modifier.flag)
                 flags.formUnion(CGEventFlags(rawValue: modifier.deviceMask))
             }
-            if let code = modifier.otherCode, isPhysicalModifierDown(code) {
+            if let code = modifier.otherCode, isPhysicalModifierDown(code, liveFlags: liveFlags) {
                 flags.formUnion(modifier.flag)
                 flags.formUnion(CGEventFlags(rawValue: modifier.otherDeviceMask))
             }
@@ -471,7 +530,7 @@ final class ButtonMapper {
         guard let entry = Self.modifierEntry(for: code),
               !syntheticModifierCodes.contains(code) else { return }
         snapshotPhysicalModifier(entry.modifier)
-        guard !isPhysicalModifierDown(code) else { return }
+        guard !isPhysicalModifierDown(code, liveFlags: modifierFlagsState?()) else { return }
         let inputDeviceBits = inputModifiers.rawValue & (entry.modifier.deviceMask | entry.modifier.otherDeviceMask)
         let inputHoldsThisKey = inputDeviceBits != 0
             ? (inputDeviceBits & entry.deviceMask) != 0

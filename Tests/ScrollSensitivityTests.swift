@@ -216,6 +216,27 @@ enum ScrollSensitivityTests {
         mapper.handle(buttonIndex: 16)
         try check(outputs.first?.getIntegerValueField(.scrollWheelEventDeltaAxis2) == -6,
             "Assigned Scroll right button keeps scrolling right when horizontal inversion is enabled")
+
+        // Discrete wheel-tilt actions (such as zoom shortcuts) trigger once per
+        // physical tilt gesture instead of repeating on every hardware AC Pan tick.
+        var gate = TiltActionGate()
+        try check(gate.shouldTrigger(button: 16, timestamp: 1.000), "First tilt tick triggers")
+        try check(!gate.shouldTrigger(button: 16, timestamp: 1.080), "Immediate hardware repeat tick is coalesced")
+        try check(!gate.shouldTrigger(button: 16, timestamp: 1.160), "Sustained hold continues coalescing past initial window")
+        try check(!gate.shouldTrigger(button: 16, timestamp: 1.320), "Long single tilt still triggers only once")
+        try check(gate.shouldTrigger(button: 15, timestamp: 1.380), "Tilting the opposite direction triggers immediately")
+        try check(!gate.shouldTrigger(button: 15, timestamp: 1.460), "Opposite tilt also coalesces its own repeats")
+        try check(gate.shouldTrigger(button: 15, timestamp: 1.800), "A deliberate second tilt after releasing triggers once")
+        gate.reset()
+        try check(gate.shouldTrigger(button: 15, timestamp: 1.850), "Resetting the gate allows immediate triggering")
+
+        let actionMapper = ButtonMapper(eventSink: { _ in })
+        actionMapper.updateMapping([
+            15: .keySequence(keys: [KeyStroke(key: "-", modifiers: ["cmd"], keyCode: 27)], description: nil),
+            16: .mouse(action: .scrollRight, description: nil)
+        ])
+        try check(!actionMapper.isScrollAction(buttonIndex: 15), "Zoom shortcut on tilt left is treated as a discrete action")
+        try check(actionMapper.isScrollAction(buttonIndex: 16), "Explicit scroll action on tilt right remains continuous")
         return count
     }
 }

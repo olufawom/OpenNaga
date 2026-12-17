@@ -492,6 +492,82 @@ enum ModifierDeliveryTests {
                       "Stale Fn keyState never injects maskSecondaryFn into Command+W")
             try check(staleFnEvents[1].flags.contains(.maskCommand) && staleFnEvents[2].flags.contains(.maskCommand),
                       "Command+W keeps maskCommand on keyDown and keyUp")
+
+            // Swallowed Fn release (e.g. dictation hotkey tap consuming key-up)
+            // must not leave physicalModifierStates[kVK_Function] latched once
+            // live HID flags no longer contain maskSecondaryFn.
+            var swallowedFnEvents: [CGEvent] = []
+            var liveFlags: CGEventFlags = .maskSecondaryFn
+            let swallowedFnMapper = ButtonMapper(eventSink: { swallowedFnEvents.append($0) })
+            swallowedFnMapper.modifierKeyState = { _ in false }
+            swallowedFnMapper.modifierFlagsState = { liveFlags }
+            swallowedFnMapper.updateMapping([3: .keySequence(keys: [KeyStroke(key: "w", modifiers: ["cmd"], keyCode: 13)], description: nil)])
+            swallowedFnMapper.observePhysicalModifier(physicalEdge(code: CGKeyCode(kVK_Function), flags: .maskSecondaryFn))
+            try check(swallowedFnMapper.observedModifierFlags.contains(.maskSecondaryFn),
+                      "Active Fn press is observed while live HID flags contain maskSecondaryFn")
+            liveFlags = [] // Fn released, but flagsChanged release was swallowed upstream
+            swallowedFnMapper.handle(buttonIndex: 3)
+            try check(!swallowedFnMapper.observedModifierFlags.contains(.maskSecondaryFn),
+                      "Swallowed Fn release is reconciled once live HID flags clear maskSecondaryFn")
+            try check(swallowedFnEvents.map(\.type) == [.flagsChanged, .keyDown, .keyUp, .flagsChanged],
+                      "Command+W still emits balanced modifier edges after swallowed Fn release")
+            try check(swallowedFnEvents.allSatisfy { !$0.flags.contains(.maskSecondaryFn) },
+                      "Swallowed Fn release never leaks maskSecondaryFn into Command+W")
+
+            // Swallowed Command release (or keyCode=0 reset) must not leave Command
+            // latched, which would suppress synthetic Command-down and pollute other shortcuts.
+            var swallowedCmdEvents: [CGEvent] = []
+            var cmdLiveFlags: CGEventFlags = [.maskCommand, .maskShift]
+            let swallowedCmdMapper = ButtonMapper(eventSink: { swallowedCmdEvents.append($0) })
+            swallowedCmdMapper.modifierKeyState = { _ in false }
+            swallowedCmdMapper.modifierFlagsState = { cmdLiveFlags }
+            swallowedCmdMapper.updateMapping([
+                2: .keySequence(keys: [KeyStroke(key: "delete", modifiers: ["alt"], keyCode: 51)], description: nil),
+                3: .keySequence(keys: [KeyStroke(key: "w", modifiers: ["cmd"], keyCode: 13)], description: nil)
+            ])
+            swallowedCmdMapper.observePhysicalModifier(physicalEdge(code: CGKeyCode(kVK_Command), flags: [.maskCommand, CGEventFlags(rawValue: 0x08)]))
+            swallowedCmdMapper.observePhysicalModifier(physicalEdge(code: CGKeyCode(kVK_Shift), flags: [.maskShift, CGEventFlags(rawValue: 0x02)]))
+            cmdLiveFlags = .maskShift // Command released (missed), Shift still physically held
+            swallowedCmdMapper.observePhysicalModifier(physicalEdge(code: 0, flags: []))
+            try check(!swallowedCmdMapper.observedModifierFlags.contains(.maskCommand) &&
+                      swallowedCmdMapper.observedModifierFlags.contains(.maskShift),
+                      "Reconciliation clears stale Command while preserving genuinely held Shift")
+            swallowedCmdMapper.handle(buttonIndex: 3)
+            try check(swallowedCmdEvents.map(\.type) == [.flagsChanged, .keyDown, .keyUp, .flagsChanged] &&
+                      swallowedCmdEvents[1].flags.contains([.maskCommand, .maskShift]),
+                      "Command+W re-emits Command edges and preserves live Shift after stale Command clears")
+            swallowedCmdEvents.removeAll()
+            cmdLiveFlags = []
+            swallowedCmdMapper.handle(buttonIndex: 2)
+            try check(swallowedCmdEvents.allSatisfy { !$0.flags.contains(.maskCommand) && !$0.flags.contains(.maskShift) } &&
+                      swallowedCmdEvents[1].flags.contains(.maskAlternate),
+                      "Option+Delete carries only Option once stale Command and Shift clear")
+
+            // Downstream tap delivers WindowServer-copied synthetic flagsChanged
+            // events with non-zero timestamps; press must stay intact and release
+            // must still acknowledge and clear pendingSyntheticReleases.
+            var deliveredEvents: [CGEvent] = []
+            let deliveredMapper = ButtonMapper(eventSink: { deliveredEvents.append($0) })
+            deliveredMapper.modifierKeyState = { _ in false }
+            deliveredMapper.updateMapping([
+                1: .keySequence(keys: [KeyStroke(key: "c", modifiers: ["cmd"])], description: nil),
+                2: .keySequence(keys: [KeyStroke(key: "v", modifiers: [])], description: nil)
+            ])
+            deliveredMapper.handle(buttonIndex: 1)
+            let postedDown = deliveredEvents[0]
+            let postedUp = deliveredEvents[3]
+            let tapDown = postedDown.copy()!
+            tapDown.timestamp = 1_000_000
+            let tapUp = postedUp.copy()!
+            tapUp.timestamp = 1_000_500
+            deliveredMapper.observeSyntheticModifier(tapDown)
+            try check(tapDown.flags == leftCommandFlags,
+                      "Downstream tap preserves synthetic modifier press flags even when release is already queued")
+            deliveredMapper.observeSyntheticModifier(tapUp)
+            let beforeNext = deliveredEvents.count
+            deliveredMapper.handle(buttonIndex: 2, inputFlags: commandHeld)
+            try check(deliveredEvents.dropFirst(beforeNext).allSatisfy { $0.flags.contains(.maskCommand) },
+                      "WindowServer-timestamped synthetic release acknowledges cleanly so later input modifiers combine")
         }
         return count
     }
