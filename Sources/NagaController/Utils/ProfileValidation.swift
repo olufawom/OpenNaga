@@ -25,12 +25,12 @@ enum ProfileValidation {
             }
             for layer in MappingLayer.allCases {
                 let buttons = profile.buttons(in: layer)
-                guard buttons.count <= 19 else { throw ProfileDataError(message: "A layer can contain at most 19 controls.") }
+                guard buttons.count <= 21 else { throw ProfileDataError(message: "A layer can contain at most 21 controls.") }
                 for (button, action) in buttons {
-                    guard let index = Int(button), (1...19).contains(index), String(index) == button else {
-                        throw ProfileDataError(message: "Profile controls must be numbered 1 to 19.")
+                    guard let index = Int(button), (1...21).contains(index), String(index) == button else {
+                        throw ProfileDataError(message: "Profile controls must be numbered 1 to 21.")
                     }
-                    do { try validate(action, layer: layer) }
+                    do { try validate(action, layer: layer, button: index) }
                     catch { throw ProfileDataError(message: "Profile \(name), \(layer.rawValue) control \(button): \(error.localizedDescription)") }
                 }
             }
@@ -40,14 +40,16 @@ enum ProfileValidation {
         }
     }
 
-    static func validate(_ action: ButtonAction, layer: MappingLayer = .standard) throws {
+    static func validate(_ action: ButtonAction, layer: MappingLayer = .standard, button: Int? = nil) throws {
         switch action.type {
         case "disabled": break
         case "audio": try require(action.audioAction != nil, "Choose an audio function.")
         case "system": try require(action.systemAction != nil, "Choose a system function.")
         case "mouse":
             try require(action.mouseAction != nil, "Choose a mouse function.")
-        case "hypershift": try require(layer == .standard, "The Hypershift layer cannot contain another Hypershift key.")
+        case "hypershift":
+            try require(layer == .standard, "The Hypershift layer cannot contain another Hypershift key.")
+            try require(button.map { !(20...21).contains($0) } ?? true, "Scroll wheel ticks cannot be the Hypershift key.")
         case "keySequence":
             let keys = action.keys ?? []
             try require(!keys.isEmpty && keys.count <= 64, "A key sequence must contain 1 to 64 keys.")

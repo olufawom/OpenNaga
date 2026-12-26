@@ -35,10 +35,14 @@ enum ScrollSensitivityTests {
         try check(matcher.consume(vertical: false, horizontal: true, timestamp: 14.011).horizontalButton == 16, "Nearest tilt evidence wins")
         matcher.reset()
         try check(matcher.consume(vertical: false, horizontal: true, timestamp: 14.012).isEmpty, "Reset clears wheel evidence")
-        matcher.record(axis: .vertical, timestamp: 15)
+        matcher.record(axis: .vertical, button: 20, timestamp: 15)
         let shiftedWheel = matcher.consume(vertical: false, horizontal: true, shifted: true, timestamp: 15.001)
-        try check(shiftedWheel.shiftedWheel && shiftedWheel.horizontalButton == nil,
-            "Shift-wheel horizontal scrolling scales without invoking a tilt mapping")
+        try check(shiftedWheel.shiftedWheel && shiftedWheel.horizontalButton == nil && shiftedWheel.verticalButton == 20,
+            "Shift-wheel horizontal scrolling preserves vertical button identity without invoking a tilt mapping")
+        matcher.record(axis: .vertical, button: 21, timestamp: 15.5)
+        let wheelDown = matcher.consume(vertical: true, horizontal: false, timestamp: 15.501)
+        try check(wheelDown.vertical && wheelDown.verticalButton == 21,
+            "Vertical wheel identity comes from HID rather than natural-scroll CGEvent direction")
         matcher.record(axis: .vertical, timestamp: 16)
         matcher.record(axis: .horizontal, button: 15, timestamp: 16)
         let shiftedTilt = matcher.consume(vertical: false, horizontal: true, shifted: true, timestamp: 16.001)
@@ -109,6 +113,11 @@ enum ScrollSensitivityTests {
         try check(!ScrollEventScaler.hasMotion(suppressTilt, axis: .horizontal), "Mapped tilt clears every horizontal representation")
         try check(Array(fields.prefix(3)).map { suppressTilt.getIntegerValueField($0) } == Array(originalIntegers.prefix(3)),
             "Consuming tilt retains simultaneous vertical motion")
+        let suppressWheel = original.copy()!
+        ScrollEventScaler().apply(to: suppressWheel, sensitivity: .baseline, vertical: true, horizontal: false, suppressVertical: true)
+        try check(!ScrollEventScaler.hasMotion(suppressWheel, axis: .vertical), "Mapped wheel clears every vertical representation")
+        try check(Array(fields.suffix(3)).map { suppressWheel.getIntegerValueField($0) } == Array(originalIntegers.suffix(3)),
+            "Consuming vertical wheel retains simultaneous horizontal motion")
         let tiny = event(vertical: 0, horizontal: 0)
         tiny.setIntegerValueField(.scrollWheelEventFixedPtDeltaAxis2, value: 1)
         try check(ScrollEventScaler.hasMotion(tiny, axis: .horizontal), "Sub-line fixed-point tilt is recognized")

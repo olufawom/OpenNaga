@@ -18,7 +18,7 @@ struct OnboardProfilePlan {
     // Grid IDs increase with the printed button numbers, not enumeration order.
     static let buttonIDs: [Int: UInt8] = Dictionary(uniqueKeysWithValues:
         (1...12).map { ($0, UInt8(0x40 + $0 - 1)) } +
-        [(13, 0x0b), (14, 0x0c), (15, 0x34), (16, 0x35), (17, 3), (18, 1), (19, 2)])
+        [(13, 0x0b), (14, 0x0c), (15, 0x34), (16, 0x35), (17, 3), (18, 1), (19, 2), (20, 9), (21, 10)])
 
     init(name: String, mapping: [Int: ActionType], hypershift: [Int: ActionType] = [:]) {
         self.name = name
@@ -32,6 +32,12 @@ struct OnboardProfilePlan {
         if mapping.isEmpty { issues.append("The profile is empty.") }
         if case .hypershift? = mapping[18] {
             issues.append("Button 18: left click cannot be the Hypershift key in mouse memory.")
+        }
+        if case .hypershift? = mapping[20] {
+            issues.append("Button 20: scroll up cannot be the Hypershift key in mouse memory.")
+        }
+        if case .hypershift? = mapping[21] {
+            issues.append("Button 21: scroll down cannot be the Hypershift key in mouse memory.")
         }
         guard hasHypershiftKey else { return }
         for (id, function) in functions where function == Self.hypershiftFunction {
@@ -102,12 +108,8 @@ struct OnboardProfilePlan {
                 issues.append("Button \(index): unsupported assignment \(function.map { String(format: "%02x", $0) }.joined(separator: " ")).")
             }
         }
-        // Wheel rotation has no editable button index. Report a custom binding
-        // rather than presenting a partial import as a complete editable layout.
-        let wheelDefaults: [UInt8: [UInt8]] = [9: [1, 1, 9, 0, 0, 0, 0], 10: [1, 1, 10, 0, 0, 0, 0]]
         let editable = Set(buttonIDs.values)
         for id in functions.keys.sorted() where !editable.contains(id) {
-            guard functions[id] != wheelDefaults[id] else { continue }
             issues.append(String(format: "Control 0x%02x: this assignment cannot be edited in OpenNaga.", id))
         }
         return (mapping, issues)

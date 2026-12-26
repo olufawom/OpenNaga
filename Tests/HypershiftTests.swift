@@ -122,6 +122,26 @@ enum HypershiftTests {
         let legacy = Data("{\"buttons\":{}}".utf8)
         try check(JSONDecoder().decode(Profile.self, from: legacy).hypershift == nil, "Profiles written before the Hypershift layer need no migration")
         try check(OnboardProfilePlan(name: "Layers", mapping: [12: .hypershift(description: nil)]).isSupported, "Mouse memory stores a Hypershift key")
+        // Scroll up (20) and scroll down (21) in Hypershift layer.
+        loaded.setAction(forButton: 20, action: .hypershift(description: nil))
+        loaded.setAction(forButton: 21, action: .hypershift(description: nil))
+        try check(loaded.mappingForCurrentProfile()[20] == nil && loaded.mappingForCurrentProfile()[21] == nil, "Scroll wheel ticks cannot be assigned as Hypershift triggers")
+        loaded.setAction(forButton: 20, action: key("kp0", 82), layer: .hypershift)
+        loaded.setAction(forButton: 21, action: key("kp.", 65), layer: .hypershift)
+        try check(loaded.mappingForCurrentProfile(layer: .hypershift)[20] == key("kp0", 82)
+                  && loaded.mappingForCurrentProfile(layer: .hypershift)[21] == key("kp.", 65),
+                  "Hypershift scroll up/down actions save cleanly")
+        try check(!ButtonMapper.shared.hasMapping(buttonIndex: 20) && !ButtonMapper.shared.hasMapping(buttonIndex: 21),
+                  "Hypershift-only scroll actions leave normal scrolling untouched")
+        ButtonMapper.shared.handlePress(buttonIndex: 12)
+        let scrollShifted = ButtonMapper.shared.hasMapping(buttonIndex: 20) && ButtonMapper.shared.hasMapping(buttonIndex: 21)
+        ButtonMapper.shared.handleRelease(buttonIndex: 12)
+        try check(scrollShifted && !ButtonMapper.shared.hasMapping(buttonIndex: 20), "Holding Hypershift activates scroll up/down mappings")
+        let reloadedWheel = ConfigManager(storageURL: url, defaults: defaults)
+        reloadedWheel.load()
+        try check(reloadedWheel.mappingForCurrentProfile(layer: .hypershift)[20] == key("kp0", 82)
+                  && reloadedWheel.mappingForCurrentProfile(layer: .hypershift)[21] == key("kp.", 65),
+                  "Hypershift scroll up/down actions survive a restart")
         ButtonMapper.shared.updateMapping([:])
     }
 }

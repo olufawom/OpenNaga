@@ -54,6 +54,9 @@ enum InputEngineTests {
         try check(NagaInput.button(page: 12, usage: 0x238, value: -1) == 15, "AC Pan left")
         try check(NagaInput.button(page: 12, usage: 0x238, value: 1) == 16, "AC Pan right")
         try check(NagaInput.button(page: 12, usage: 0x238, value: 0) == nil, "Pan zero")
+        try check(NagaInput.button(page: 1, usage: 0x38, value: 1) == 20, "Wheel up")
+        try check(NagaInput.button(page: 1, usage: 0x38, value: -1) == 21, "Wheel down")
+        try check(NagaInput.button(page: 1, usage: 0x38, value: 0) == nil, "Wheel zero")
         try check(NagaInput.button(page: 0xff00, usage: 1, value: 0x80) == nil, "No guessed DPI cookies")
 
         var matcher = InputEdgeMatcher()

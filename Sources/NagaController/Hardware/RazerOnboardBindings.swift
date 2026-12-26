@@ -69,7 +69,7 @@ enum RazerOnboardBindings {
     // as backup and restore, retaining unknown function bytes unchanged.
     static func readFunctions(session: RazerHardwareSession, profile: UInt8, layer: UInt8 = 0) throws -> [UInt8: [UInt8]] {
         let bindings = try read(session: session, profile: profile, layer: layer)
-        let expected = Set(OnboardProfilePlan.buttonIDs.values).union([UInt8(9), UInt8(10)])
+        let expected = Set(OnboardProfilePlan.buttonIDs.values)
         guard Set(bindings.map(\.buttonID)) == expected else {
             throw RazerHardwareError.malformed("Incomplete or unexpected mouse button layout.")
         }

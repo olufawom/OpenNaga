@@ -265,7 +265,17 @@ final class EventTapManager {
             timestamp: timestamp
         )
         guard !match.isEmpty else { return Unmanaged.passUnretained(event) }
+        var suppressVertical = false
         var suppressHorizontal = false
+        if let button = match.verticalButton, ButtonMapper.shared.hasMapping(buttonIndex: button) {
+            if match.vertical {
+                suppressVertical = true
+                ButtonMapper.shared.handle(buttonIndex: button, inputFlags: event.flags)
+            } else if match.shiftedWheel && match.horizontalButton == nil {
+                suppressHorizontal = true
+                ButtonMapper.shared.handle(buttonIndex: button, inputFlags: event.flags)
+            }
+        }
         if let button = match.horizontalButton, ButtonMapper.shared.hasMapping(buttonIndex: button) {
             suppressHorizontal = true
             if !HIDListener.shared.usesRawTiltDecoding && !HIDListener.shared.isRawControlHeld(button) {
@@ -277,8 +287,8 @@ final class EventTapManager {
         }
         scrollScaler.apply(to: event, sensitivity: ConfigManager.shared.scrollSensitivity,
             vertical: match.vertical, horizontal: match.horizontalButton != nil || match.shiftedWheel,
-            suppressHorizontal: suppressHorizontal)
-        // A combined event can still carry vertical motion after consuming tilt.
+            suppressVertical: suppressVertical, suppressHorizontal: suppressHorizontal)
+        // A combined event can still carry motion on the other axis after consuming one.
         if !ScrollEventScaler.hasMotion(event, axis: .vertical)
             && !ScrollEventScaler.hasMotion(event, axis: .horizontal) { return nil }
         return Unmanaged.passUnretained(event)

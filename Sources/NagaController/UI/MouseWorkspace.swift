@@ -30,7 +30,7 @@ struct MouseWorkspace: View {
                             .font(.system(size: 11)).foregroundStyle(.secondary)
                     }
                     LazyVGrid(columns: Array(repeating: GridItem(.flexible(), spacing: 6), count: topView ? 2 : 3), spacing: 6) {
-                        ForEach(topView ? Array(13...19) : Array(1...12), id: \.self) { index in
+                        ForEach(topView ? Array(13...21) : Array(1...12), id: \.self) { index in
                             assignment(index)
                         }
                     }
@@ -147,12 +147,13 @@ struct MouseDiagram: View {
         let positions: [(Int, CGFloat, CGFloat)] = [
             (13, 0.346, 0.125), (14, 0.350, 0.227),
             (18, 0.420, 0.320), (19, 0.595, 0.320),
+            (20, 0.501, 0.145), (21, 0.501, 0.335),
             (15, 0.447, 0.240), (17, 0.501, 0.240), (16, 0.555, 0.240)
         ]
         return ZStack(alignment: .topLeading) {
             ForEach(positions, id: \.0) { index, x, y in
                 Button { selectedButton = index } label: {
-                    Text(index == 15 ? "←" : index == 16 ? "→" : "\(index)")
+                    Text(index == 15 ? "←" : index == 16 ? "→" : index == 20 ? "↑" : index == 21 ? "↓" : "\(index)")
                         .font(.system(size: 10, weight: .semibold, design: .rounded))
                         .foregroundStyle(selectedButton == index ? Color.black : Color.white)
                         .frame(width: 23, height: 23)

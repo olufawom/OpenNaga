@@ -33,8 +33,11 @@ struct ActionInspector: View {
     private var layer: MappingLayer { model.layer }
     private var current: ActionType? { model.action(for: button, layer: layer) }
     private var shiftedLayer: Bool { layer == .hypershift }
-    // The Hypershift layer cannot hold a second Hypershift key.
-    private var kinds: [EditorKind] { EditorKind.allCases.filter { !shiftedLayer || $0 != .hypershift } }
+    // The Hypershift layer cannot hold a second Hypershift key, and scroll
+    // wheel ticks cannot be held as a Hypershift trigger.
+    private var kinds: [EditorKind] {
+        EditorKind.allCases.filter { (!shiftedLayer && !(20...21).contains(button)) || $0 != .hypershift }
+    }
 
     private func title(_ kind: EditorKind) -> String {
         kind == .original && shiftedLayer ? "Same as standard" : kind.rawValue
@@ -57,7 +60,7 @@ struct ActionInspector: View {
                 Text(shiftedLayer ? model.summary(for: button, layer: layer) : current?.displayName ?? "Original function")
                     .lineLimit(2)
             }.font(.callout).foregroundStyle(.secondary)
-            if button >= 18 && !(shiftedLayer && model.isHypershiftKey(button)) {
+            if (18...19).contains(button) && !(shiftedLayer && model.isHypershiftKey(button)) {
                 Label("Keep a primary click available so you can still use the Mac.", systemImage: "exclamationmark.triangle")
                     .font(.callout).foregroundStyle(.orange)
             }

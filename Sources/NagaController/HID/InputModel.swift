@@ -25,6 +25,8 @@ enum NagaInput {
         }
         // USB HID Usage Tables, Consumer AC Pan, positive means right.
         if page == 0x0c && usage == 0x238 && value != 0 { return value > 0 ? 16 : 15 }
+        // USB HID Usage Tables, Generic Desktop Wheel, positive means up.
+        if page == 0x01 && usage == 0x38 && value != 0 { return value > 0 ? 20 : 21 }
         return nil
     }
 

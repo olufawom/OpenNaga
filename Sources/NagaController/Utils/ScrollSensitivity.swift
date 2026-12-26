@@ -94,6 +94,7 @@ enum ScrollAxis { case vertical, horizontal }
 struct ScrollInputMatcher {
     struct Match {
         var vertical = false
+        var verticalButton: Int?
         var horizontalButton: Int?
         var shiftedWheel = false
         var isEmpty: Bool { !vertical && horizontalButton == nil && !shiftedWheel }
@@ -115,14 +116,18 @@ struct ScrollInputMatcher {
     mutating func consume(vertical: Bool, horizontal: Bool, shifted: Bool = false, timestamp: TimeInterval) -> Match {
         ticks.removeAll { timestamp - $0.timestamp > window }
         var result = Match()
-        if vertical, consume(axis: .vertical, timestamp: timestamp) != nil { result.vertical = true }
+        if vertical, let tick = consume(axis: .vertical, timestamp: timestamp) {
+            result.vertical = true
+            result.verticalButton = tick.button
+        }
         if horizontal, let tick = consume(axis: .horizontal, timestamp: timestamp) {
             result.horizontalButton = tick.button
         } else if horizontal && !vertical && shifted,
-                  consume(axis: .vertical, timestamp: timestamp) != nil {
+                  let tick = consume(axis: .vertical, timestamp: timestamp) {
             // macOS redirects a wheel tick to the horizontal axis while Shift
             // is held. It is scrolling, not a physical tilt button press.
             result.shiftedWheel = true
+            result.verticalButton = tick.button
         }
         return result
     }
@@ -210,7 +215,8 @@ final class ScrollEventScaler {
     }
 
     func apply(to event: CGEvent, sensitivity: ScrollSensitivity,
-               vertical: Bool = true, horizontal: Bool = true, suppressHorizontal: Bool = false,
+               vertical: Bool = true, horizontal: Bool = true,
+               suppressVertical: Bool = false, suppressHorizontal: Bool = false,
                applyInversion: Bool = true) {
         let clamped = sensitivity.clamped()
         let effective = applyInversion
@@ -220,7 +226,9 @@ final class ScrollEventScaler {
             residuals.removeAll()
             previousSensitivity = effective
         }
-        if vertical { scale(event, fields: Self.verticalFields, factor: effective.verticalFactor) }
+        if suppressVertical {
+            scale(event, fields: Self.verticalFields, factor: 0)
+        } else if vertical { scale(event, fields: Self.verticalFields, factor: effective.verticalFactor) }
         if suppressHorizontal {
             scale(event, fields: Self.horizontalFields, factor: 0)
         } else if horizontal { scale(event, fields: Self.horizontalFields, factor: effective.horizontalFactor) }

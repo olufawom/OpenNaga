@@ -222,8 +222,8 @@ final class ConfigManager {
         guard let profile = profiles[name] else { return [:] }
         var result: [Int: ActionType] = [:]
         for (key, action) in profile.buttons(in: layer) {
-            if let idx = Int(key), (1...19).contains(idx), let mapped = convert(action: action) {
-                if layer == .hypershift, case .hypershift = mapped { continue }
+            if let idx = Int(key), (1...21).contains(idx), let mapped = convert(action: action) {
+                if case .hypershift = mapped, layer == .hypershift || (20...21).contains(idx) { continue }
                 result[idx] = mapped
             }
         }
@@ -418,8 +418,8 @@ final class ConfigManager {
     // Update a single button's action in the current profile and refresh mapping.
     // The Hypershift layer cannot hold another Hypershift control.
     func setAction(forButton index: Int, action: ActionType?, layer: MappingLayer = .standard) {
-        guard (1...19).contains(index) else { return }
-        if layer == .hypershift, case .hypershift? = action { return }
+        guard (1...21).contains(index) else { return }
+        if case .hypershift? = action, layer == .hypershift || (20...21).contains(index) { return }
         change {
             var profile = profiles[currentProfileName] ?? Profile(buttons: [:])
             let key = String(index)

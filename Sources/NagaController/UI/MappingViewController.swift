@@ -96,7 +96,7 @@ struct NagaWorkspace: View {
             model.refresh()
             let args = CommandLine.arguments
             if args.contains("--snapshot"), let index = args.firstIndex(of: "--snapshot-button"),
-               args.indices.contains(index + 1), let button = Int(args[index + 1]), (1...19).contains(button) {
+               args.indices.contains(index + 1), let button = Int(args[index + 1]), (1...21).contains(button) {
                 selectedButton = button
             }
             if args.contains("--snapshot-hypershift") { model.layer = .hypershift }
@@ -191,6 +191,8 @@ func buttonName(_ index: Int) -> String {
     case 17: return "Middle click"
     case 18: return "Left click"
     case 19: return "Right click"
+    case 20: return "Scroll up"
+    case 21: return "Scroll down"
     default: return "Side button \(index)"
     }
 }

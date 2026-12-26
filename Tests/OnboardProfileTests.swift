@@ -201,6 +201,24 @@ enum OnboardProfileTests {
         // Plan validation.
         let leftShift = OnboardProfilePlan(name: "Left", mapping: [18: .hypershift(description: nil)])
         try check(!leftShift.isSupported && leftShift.issues.contains { $0.contains("left click") }, "Left click cannot be the Hypershift key in mouse memory")
+        let wheelShift = OnboardProfilePlan(name: "WheelShift", mapping: [20: .hypershift(description: nil), 21: .hypershift(description: nil)])
+        try check(!wheelShift.isSupported && wheelShift.issues.count == 2, "Scroll wheel ticks cannot be the Hypershift key in mouse memory")
+        let wheelHyper = OnboardProfilePlan(
+            name: "WheelHyper",
+            mapping: [1: .hypershift(description: nil)],
+            hypershift: [20: .keySequence(keys: [KeyStroke(key: "kp0", modifiers: [], keyCode: 82)], description: nil),
+                         21: .keySequence(keys: [KeyStroke(key: "kp.", modifiers: [], keyCode: 65)], description: nil)]
+        )
+        try check(wheelHyper.isSupported && wheelHyper.hypershiftFunctions[9] == [2,2,0,0x62,0,0,0]
+                  && wheelHyper.hypershiftFunctions[10] == [2,2,0,0x63,0,0,0],
+                  "Hypershift scroll up/down encode Numpad 0 and Numpad . for mouse memory")
+        let importedWheelHyper = OnboardProfilePlan.hypershiftMapping(
+            standard: [0x40: [0x0c,1,1,0,0,0,0], 9: [1,1,9,0,0,0,0], 10: [1,1,10,0,0,0,0]],
+            hypershift: [0x40: [0x0c,1,1,0,0,0,0], 9: [2,2,0,0x62,0,0,0], 10: [2,2,0,0x63,0,0,0]])
+        try check(importedWheelHyper.mapping[20] == .keySequence(keys: [KeyStroke(key: "kp0", modifiers: [], keyCode: 82)], description: nil)
+                  && importedWheelHyper.mapping[21] == .keySequence(keys: [KeyStroke(key: "kp.", modifiers: [], keyCode: 65)], description: nil)
+                  && importedWheelHyper.issues.isEmpty,
+                  "Hypershift scroll up/down import cleanly from mouse memory")
         let unreachable = OnboardProfilePlan(name: "Unreachable", mapping: [1: .disabled], hypershift: [2: .macro(steps: [], description: nil)])
         try check(unreachable.isSupported && unreachable.hypershiftFunctions.isEmpty, "Hypershift actions are ignored without a Hypershift key")
         let appOnly = OnboardProfilePlan(name: "App", mapping: [12: .hypershift(description: nil)], hypershift: [2: .macro(steps: [], description: nil)])
@@ -247,7 +265,9 @@ enum OnboardProfileTests {
                   && duplicateClicks.mapping[19] == .mouse(action: .rightClick, description: nil)
                   && duplicateClicks.mapping[1] == .mouse(action: .leftClick, description: nil), "Physical slots with duplicated mouse outputs are preserved separately")
         let customWheel = OnboardProfilePlan.mapping(from: [9: [2,2,0,41,0,0,0], 10: [1,1,10,0,0,0,0]])
-        try check(customWheel.mapping.isEmpty && customWheel.issues.count == 1 && customWheel.issues[0].contains("0x09"), "Custom wheel rotations are reported as not editable")
+        try check(customWheel.mapping[20] == .keySequence(keys: [KeyStroke(key: "escape", modifiers: [], keyCode: 53)], description: nil)
+                  && customWheel.mapping[21] == .mouse(action: .scrollDown, description: nil)
+                  && customWheel.issues.isEmpty, "Custom wheel rotations import cleanly into controls 20 and 21")
         // Synapse-configured mice report byte 2 = 01 on some controls.
         mouse.bindings[64]![2] = 1
         try check(try RazerOnboardBindings.readFunctions(session: session, profile: 0)[64] == [2,1,0,0x1e,0,0,0], "Import tolerates a nonzero byte 2")
